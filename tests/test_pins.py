@@ -4,12 +4,19 @@ from session_controller.settings import Settings
 from session_controller.targets import AI, BROWSER, Target, WINDOWS_CREDENTIALS
 
 
-def test_defaults_follow_browser_and_installed_ai(monkeypatch):
+def test_defaults_follow_browser(monkeypatch):
     targets = [Target("chrome", "Chrome", BROWSER), Target("edge", "Edge", BROWSER),
-               Target("claude", "Claude", AI), Target("telegram", "Telegram"), WINDOWS_CREDENTIALS]
+               Target("claude", "Claude", AI), Target("telegram", "Telegram"),
+               WINDOWS_CREDENTIALS]
     monkeypatch.setattr(registry, "read_string", lambda *args: "MSEdgeHTM")
     assert initial_pins(targets, {"chrome", "edge", "claude"}) == [
-        "edge", "claude", "windows_credentials", "telegram",
+        "edge", WINDOWS_CREDENTIALS.id,
+    ]
+    assert initial_pins(targets, {"chrome", "claude"}) == [
+        "chrome", WINDOWS_CREDENTIALS.id,
+    ]
+    assert initial_pins(targets, set()) == [
+        "edge", WINDOWS_CREDENTIALS.id,
     ]
 
 

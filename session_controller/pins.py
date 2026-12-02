@@ -1,7 +1,7 @@
 """Начальная подборка карточек для текущего пользователя Windows."""
 
 from session_controller import registry
-from session_controller.targets import AI, BROWSER, Target
+from session_controller.targets import BROWSER, WINDOWS_CREDENTIALS, Target
 
 
 def initial_pins(targets: list[Target], installed: set[str]) -> list[str]:
@@ -14,11 +14,9 @@ def initial_pins(targets: list[Target], installed: set[str]) -> list[str]:
     browsers = [t.id for t in targets if t.kind == BROWSER]
     browser = next((name for prefix, name in prefixes if prog_id.startswith(prefix)
                     and name in browsers), None)
-    if browser is None:
-        browser = next((name for name in browsers if name in installed), "edge")
-    ai = [t.id for t in targets if t.kind == AI]
-    preferred = ["chatgpt_codex", *ai]
-    assistant = next((name for name in preferred if name in installed), "chatgpt_codex")
+    if browser not in installed:
+        fallback = browser or ("edge" if "edge" in browsers else next(iter(browsers), None))
+        browser = next((name for name in browsers if name in installed), fallback)
     available = {t.id for t in targets}
-    return [name for name in (browser, assistant, "windows_credentials", "telegram")
+    return [name for name in (browser, WINDOWS_CREDENTIALS.id)
             if name in available]
