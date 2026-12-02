@@ -12,6 +12,8 @@ log = logging.getLogger(__name__)
 class Settings:
     # Галочка «Выходить из аккаунтов при выключении компьютера»
     logout_on_shutdown: bool = True
+    autostart_minimized: bool = True
+    start_session_on_login: bool = False
     # Программы, с которых пользователь снял галочку в списке «Что очищать».
     # Храним именно выключенные, чтобы новые программы по умолчанию были включены.
     disabled_targets: list[str] = field(default_factory=list)
@@ -50,6 +52,9 @@ class Settings:
                 target for target in disabled if target not in ("chatgpt", "codex", "chatgpt_codex")
             ] + ["chatgpt_codex"]
         data.setdefault("account_server_url", data.pop("demo_server_url", ""))
+        for key in ("autostart_minimized", "start_session_on_login"):
+            if not isinstance(data.get(key), bool):
+                data.pop(key, None)
         known = {f.name for f in fields(cls)}
         return cls(**{key: value for key, value in data.items() if key in known})
 

@@ -18,8 +18,7 @@ def is_supported() -> bool:
 
 
 def command() -> str:
-    # --minimized: при входе в Windows сразу прятаться в трей, без окна.
-    return f'"{sys.executable}" --minimized'
+    return f'"{sys.executable}" --autostart'
 
 
 def is_enabled() -> bool:

@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QPoint, QTimer, Qt
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -250,7 +250,16 @@ def test_drag_pin_persists_order_without_unpinning(tmp_path, monkeypatch):
         assert handle.cursor().shape() == Qt.CursorShape.ArrowCursor
         assert layer is not None
         layer.motion.setCurrentTime(75)
-        assert .96 < layer.scale() < 1.
+        assert layer.DRAG_SCALE < layer.scale() < .9
+        # The grabbed pixel on the pin stays under the cursor as the card shrinks.
+        cursor = layer.mapFromGlobal(handle.mapToGlobal(start))
+        rendered_anchor = layer.drag_center() + layer.offset * layer.scale()
+        assert (rendered_anchor - cursor).manhattanLength() < 1
+        initial_x = layer.drag_center().x()
+        QTest.mouseMove(handle, start - QPoint(400, 0))
+        assert layer.drag_center().x() < initial_x
+        assert layer.drag_center().x() >= layer.pictures["a"].deviceIndependentSize().width() * layer.scale() / 2
+        assert settings.pinned_targets == ["a", "b", "c"]
         QTest.mouseMove(handle, end)
         assert layer.start["b"] != layer.dest["b"]
         QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start)
@@ -275,5 +284,78 @@ def test_drag_pin_persists_order_without_unpinning(tmp_path, monkeypatch):
         window.instance_server.close()
         window.tray.hide()
         window.hide()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_startup_options_require_consent(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, "INSTANCE_SERVER", str(uuid4()))
+    monkeypatch.setattr(ui.autostart, "is_supported", lambda: True)
+    monkeypatch.setattr(ui.autostart, "is_enabled", lambda: False)
+    changes = []
+    monkeypatch.setattr(ui.autostart, "set_enabled", changes.append)
+    settings_path = tmp_path / "settings.json"
+    window = ui.MainWindow(Session(tmp_path / "state", []), Settings(), settings_path,
+                           theme.ThemeManager(app, "dark"))
+    try:
+        assert window.autostart_options.isHidden()
+        window.autostart_row.switch.setChecked(True)
+        assert not window.autostart_options.isHidden()
+
+        monkeypatch.setattr(ui.dialogs, "confirm", lambda *_: False)
+        window.autostart_session_row.switch.setChecked(True)
+        assert not window.autostart_session_row.switch.isChecked()
+        assert not window.settings.start_session_on_login
+
+        monkeypatch.setattr(ui.dialogs, "confirm", lambda *_: True)
+        window.autostart_session_row.switch.setChecked(True)
+        window.autostart_minimized_row.switch.setChecked(False)
+        saved = Settings.load(settings_path)
+        assert saved.start_session_on_login
+        assert not saved.autostart_minimized
+
+        window.autostart_row.switch.setChecked(False)
+        assert window.autostart_options.isHidden()
+        assert changes == [True, False]
+    finally:
+        window.instance_server.close()
+        window.tray.hide()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_startup_recovers_before_automatic_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, "INSTANCE_SERVER", str(uuid4()))
+    profile = tmp_path / "profile.txt"
+    profile.write_text("before")
+    target = Target("sample", "Sample", paths=(profile,))
+    session = Session(tmp_path / "state", [target])
+    window = ui.MainWindow(session, Settings(), tmp_path / "settings.json",
+                           theme.ThemeManager(app, "dark"))
+    monkeypatch.setattr(ui.dialogs, "confirm", lambda *_: pytest.fail("unexpected confirmation"))
+    monkeypatch.setattr(ui.dialogs, "inform", lambda *_: pytest.fail("unexpected information dialog"))
+    try:
+        window.recover_after_restart()
+        assert not session.is_active
+
+        session.start([target])
+        profile.write_text("during")
+        monkeypatch.setattr(session, "computer_restarted_since_start", lambda: True)
+        window.recover_after_restart(start_automatically=True)
+        for _ in range(250):
+            if not window._busy:
+                break
+            QTest.qWait(20)
+        assert not window._busy
+        assert profile.read_text() == "before"
+        assert session.is_active
+        assert [item.id for item in session.session_targets()] == [target.id]
+    finally:
+        window.instance_server.close()
+        window.tray.hide()
         window.deleteLater()
         app.processEvents()

@@ -276,8 +276,11 @@ class RevealRow(QWidget):
 class PinDragLayer(QWidget):
     """Рисует перестановку поверх списка, пока сам layout хранит конечные позиции."""
 
-    def __init__(self, parent, rows, key, press):
+    DRAG_SCALE = .85
+
+    def __init__(self, parent, viewport, rows, key, press):
         super().__init__(parent)
+        self.viewport = viewport
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.rows = rows
         self.key = key
@@ -287,10 +290,13 @@ class PinDragLayer(QWidget):
         self.pictures = {k: row.content.grab() for k, row in rows.items()}
         self.dest = self.slot_positions()
         self.start = self.dest.copy()
-        self.pointer_y = self.dest[key]
-        self.offset = self.mapFromGlobal(press).y() - self.pointer_y
+        size = self.pictures[key].deviceIndependentSize()
+        center = QPointF(self.width() / 2, self.dest[key] + size.height() / 2)
+        self.pointer = QPointF(self.mapFromGlobal(press))
+        self.offset = self.pointer - center
+        self.settle_x = center.x()
         self.t = 0.0
-        self.scale_from, self.scale_to = 1.0, .96
+        self.scale_from, self.scale_to = 1.0, self.DRAG_SCALE
         self.settling = False
         self.motion = QVariantAnimation(self)
         self.motion.setStartValue(0.)
@@ -307,24 +313,37 @@ class PinDragLayer(QWidget):
         return {key: row.y() - self.y() for key, row in self.rows.items()}
 
     def position(self, key):
-        if key == self.key and not self.settling:
-            return self.pointer_y
         return self.start[key] + (self.dest[key] - self.start[key]) * self.t
 
     def scale(self):
         return self.scale_from + (self.scale_to - self.scale_from) * self.t
 
     def follow(self, point):
-        height = self.rows[self.key].content.height()
-        self.pointer_y = max(0, min(self.height() - height, self.mapFromGlobal(point).y() - self.offset))
+        self.pointer = QPointF(self.mapFromGlobal(point))
         self.update()
+
+    def drag_center(self):
+        top_left = self.mapFromGlobal(self.viewport.mapToGlobal(self.viewport.rect().topLeft()))
+        limit = QRectF(QPointF(top_left), QRectF(self.viewport.rect()).size())
+        limit = limit.intersected(QRectF(self.rect()))
+        size = self.pictures[self.key].deviceIndependentSize()
+        half_w = min(limit.width(), size.width() * self.scale()) / 2
+        half_h = min(limit.height(), size.height() * self.scale()) / 2
+        center = self.pointer - self.offset * self.scale()
+        x = max(limit.left() + half_w, min(center.x(), limit.right() - half_w))
+        y = max(limit.top() + half_h, min(center.y(), limit.bottom() - half_h))
+        return QPointF(x, y)
 
     def slide(self, settling=False):
         starts = {key: self.position(key) for key in self.rows}
+        if settling:
+            center = self.drag_center()
+            self.settle_x = center.x()
+            starts[self.key] = center.y() - self.pictures[self.key].deviceIndependentSize().height() / 2
         scale = self.scale()
         self.motion.stop()
         self.start, self.dest = starts, self.slot_positions()
-        self.scale_from, self.scale_to = scale, 1. if settling else .96
+        self.scale_from, self.scale_to = scale, 1. if settling else self.DRAG_SCALE
         self.settling = settling
         self.t = 0.
         self.motion.start()
@@ -347,8 +366,15 @@ class PinDragLayer(QWidget):
             size = image.deviceIndependentSize()
             factor = self.scale() if key == self.key else 1.
             width, height = size.width() * factor, size.height() * factor
-            bounds = QRectF((self.width() - width) / 2, self.position(key) + (size.height() - height) / 2,
-                            width, height)
+            x = self.width() / 2
+            y = self.position(key) + size.height() / 2
+            if key == self.key:
+                if self.settling:
+                    x = self.settle_x + (x - self.settle_x) * self.t
+                else:
+                    center = self.drag_center()
+                    x, y = center.x(), center.y()
+            bounds = QRectF(x - width / 2, y - height / 2, width, height)
             painter.drawPixmap(bounds, image, QRectF(image.rect()))
 
 
@@ -454,7 +480,7 @@ class PinButton(QToolButton):
 
 
 class SettingRow(_ClickableCard):
-    """Настройка: заголовок, пояснение мелким шрифтом и переключатель."""
+    """Настройка: заголовок и переключатель."""
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)

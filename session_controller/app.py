@@ -9,7 +9,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QLockFile, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot, QPoint, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import QFileInfo, QLockFile, QObject, QSize, QSignalBlocker, Qt, QThread, QTimer, QUrl, Signal, Slot, QPoint, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
@@ -367,7 +367,7 @@ class MainWindow(QMainWindow):
         self._cancel_pin_lift()
         rows = {k: self.home_rows[k] for k in self.settings.pinned_targets if k in self.home_rows}
         if key in rows:
-            self.pin_drag_layer = PinDragLayer(self.main_content, rows, key, point)
+            self.pin_drag_layer = PinDragLayer(self.main_content, self.main_scroll.viewport(), rows, key, point)
 
     def _cancel_pin_lift(self):
         if self.pin_drag_layer is not None:
@@ -570,6 +570,21 @@ class MainWindow(QMainWindow):
             self.autostart_row.setEnabled(False)
         self.autostart_row.switch.toggled.connect(self.on_autostart_changed)
 
+        self.autostart_options = QWidget()
+        startup_layout = QVBoxLayout(self.autostart_options)
+        startup_layout.setContentsMargins(0, 8, 0, 0)
+        startup_layout.setSpacing(8)
+        self.autostart_minimized_row = SettingRow(tr('Запускать приложение свёрнутым'))
+        self.autostart_minimized_row.switch.setChecked(self.settings.autostart_minimized)
+        self.autostart_minimized_row.switch.toggled.connect(self.on_autostart_minimized_changed)
+        startup_layout.addWidget(self.autostart_minimized_row)
+
+        self.autostart_session_row = SettingRow(tr('Начинать сессию при входе в Windows'))
+        self.autostart_session_row.switch.setChecked(self.settings.start_session_on_login)
+        self.autostart_session_row.switch.toggled.connect(self.on_autostart_session_changed)
+        startup_layout.addWidget(self.autostart_session_row)
+        self.autostart_options.setVisible(self.autostart_row.switch.isChecked())
+
         self.updates_row = SettingRow(
             tr('Проверять обновления'),
         )
@@ -621,6 +636,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.shutdown_row)
         layout.addSpacing(8)
         layout.addWidget(self.autostart_row)
+        layout.addWidget(self.autostart_options)
         layout.addSpacing(8)
         layout.addWidget(self.updates_row)
         layout.addSpacing(8)
@@ -758,7 +774,9 @@ class MainWindow(QMainWindow):
         """Включена ли хотя бы одна программа в списке «Что очищать»."""
         return bool(self.selected_targets())
 
-    def start_session(self) -> None:
+    def start_session(self, *, automatic: bool = False) -> None:
+        if self._busy or self.session.is_active:
+            return
         # Кнопка в этом случае неактивна, но начать можно и из меню в трее.
         targets = self.selected_targets()
         if not targets:
@@ -770,7 +788,7 @@ class MainWindow(QMainWindow):
                            dialogs.WARNING, dialogs.CAUTION)
             return
 
-        running = self.session.running(targets)
+        running = [] if automatic else self.session.running(targets)
         if running and not dialogs.confirm(
             self,
             tr('Нужно закрыть программы'),
@@ -879,9 +897,11 @@ class MainWindow(QMainWindow):
         if on_done is not None:
             on_done(ok)
 
-    def recover_after_restart(self) -> None:
-        """Вызвать при запуске: компьютер могли выключить посреди сессии."""
+    def recover_after_restart(self, *, start_automatically: bool = False) -> None:
+        """При входе в Windows сначала завершить прерванную сессию."""
         if not self.session.computer_restarted_since_start():
+            if start_automatically:
+                self.start_session(automatic=True)
             return
 
         if not self.settings.logout_on_shutdown:
@@ -892,7 +912,11 @@ class MainWindow(QMainWindow):
         log.info("Компьютер выключился посреди сессии — выхожу из аккаунтов сейчас")
 
         def recovered(ok: bool) -> None:
-            if ok:
+            if not ok:
+                return
+            if start_automatically:
+                self.start_session(automatic=True)
+            else:
                 dialogs.inform(
                     self,
                     tr('Выход из аккаунтов выполнен'),
@@ -985,10 +1009,30 @@ class MainWindow(QMainWindow):
             autostart.set_enabled(checked)
         except OSError as error:
             log.exception(tr('Не удалось изменить автозапуск'))
+            with QSignalBlocker(self.autostart_row.switch):
+                self.autostart_row.switch.setChecked(not checked)
             dialogs.inform(self, tr('Не удалось изменить автозапуск'), str(error),
                            dialogs.ERROR, dialogs.DANGER)
             return
+        self.autostart_options.setVisible(checked)
         log.info("Автозапуск: %s", "да" if checked else "нет")
+
+    def on_autostart_minimized_changed(self, checked: bool) -> None:
+        self.settings.autostart_minimized = checked
+        self.settings.save(self.settings_path)
+
+    def on_autostart_session_changed(self, checked: bool) -> None:
+        if checked and not dialogs.confirm(
+            self,
+            tr('Начинать сессию автоматически?'),
+            tr('Рекомендуется только для общих компьютеров. При следующем входе в Windows сессия начнётся автоматически с выбранными в каталоге программами. Если они уже запущены, приложение закроет их. Проверьте выбор перед включением.'),
+            tr('Включить'), dialogs.WARNING, dialogs.CAUTION,
+        ):
+            with QSignalBlocker(self.autostart_session_row.switch):
+                self.autostart_session_row.switch.setChecked(False)
+            return
+        self.settings.start_session_on_login = checked
+        self.settings.save(self.settings_path)
 
     def on_theme_chosen(self, choice: str) -> None:
         self.settings.theme = choice
@@ -1190,7 +1234,8 @@ def setup_logging(home: Path) -> None:
 def main() -> int:
     """Аргументы командной строки:
 
-    --minimized   не показывать окно, сразу спрятаться в трей (для автозапуска);
+    --autostart   запуск из Windows при входе пользователя;
+    --minimized   не показывать окно, сразу спрятаться в трей;
     --smoke-test  запуститься и через секунду выйти (проверка сборки в CI).
     """
     home = app_home()
@@ -1203,10 +1248,11 @@ def main() -> int:
         except Exception:
             log.exception("Проверка сборки не прошла")
             return 1
-    return _run(home, minimized="--minimized" in sys.argv, smoke_test=False)
+    return _run(home, minimized="--minimized" in sys.argv, smoke_test=False,
+                at_login="--autostart" in sys.argv)
 
 
-def _run(home: Path, minimized: bool, smoke_test: bool) -> int:
+def _run(home: Path, minimized: bool, smoke_test: bool, *, at_login: bool = False) -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -1223,7 +1269,7 @@ def _run(home: Path, minimized: bool, smoke_test: bool) -> int:
     # Две копии программы одновременно будут мешать друг другу.
     lock = QLockFile(str(home / "app.lock"))
     if not lock.tryLock(100):
-        if not _show_running_instance():
+        if not at_login and not _show_running_instance():
             dialogs.inform(
                 None,
                 tr('Session Controller уже запущен'),
@@ -1238,13 +1284,14 @@ def _run(home: Path, minimized: bool, smoke_test: bool) -> int:
     session.load()
 
     window = MainWindow(session, settings, settings_path, themes)
-    if minimized and QSystemTrayIcon.isSystemTrayAvailable():
+    if (minimized or (at_login and settings.autostart_minimized)) and QSystemTrayIcon.isSystemTrayAvailable():
         # Окно всё равно создаём: через него Windows сообщает о выключении.
         window.winId()
     else:
         window.show()
-    QTimer.singleShot(0, window.recover_after_restart)
     if not smoke_test:
+        start_automatically = at_login and settings.start_session_on_login
+        QTimer.singleShot(0, lambda: window.recover_after_restart(start_automatically=start_automatically))
         window.start_update_checks()
 
     if smoke_test:

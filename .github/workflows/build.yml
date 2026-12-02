@@ -78,7 +78,7 @@ jobs:
           if (-not (Test-Path "$app\SessionController.exe")) { throw "Program was not installed" }
           $autostart = (Get-ItemProperty $runKey -Name SessionController -ErrorAction Stop).SessionController
           Write-Host "Autostart: $autostart"
-          if ($autostart -notlike "*--minimized") { throw "Unexpected autostart value" }
+          if ($autostart -notlike "*--autostart") { throw "Unexpected autostart value" }
 
           $env:SESSION_CONTROLLER_HOME = "$env:RUNNER_TEMP\sc-installed"
           $p = Start-Process "$app\SessionController.exe" -ArgumentList "--smoke-test" -Wait -PassThru

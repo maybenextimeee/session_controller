@@ -371,15 +371,6 @@ def _ai(local: Path, roaming: Path, home: Path | None) -> list[Target]:
             ),
         ),
         Target(
-            "cursor", "Cursor", kind=AI,
-            hint="Вход в Cursor, настройки, история.\n"
-                 "Несохранённые файлы в Cursor пропадут.",
-            paths=(roaming / "Cursor",),
-            process_names=("Cursor.exe",),
-            skip=vscode_cache,
-            exe_paths=(local / "Programs" / "cursor" / "Cursor.exe",),
-        ),
-        Target(
             "antigravity", "Google Antigravity", kind=AI,
             hint="Вход, история и настройки Antigravity и Antigravity IDE.\n"
                  "Несохранённые изменения в редакторе могут пропасть.",
